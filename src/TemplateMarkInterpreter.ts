@@ -54,9 +54,11 @@ function checkCode(code: ICode) {
     }
 }
 
+const isNode = !isBrowser && typeof process !== 'undefined' && !!process.versions?.node;
+
 // this is a global because we don't want the user
 // to configure child processes at the TemplateMarkInterpreter instance level
-const javaScriptEvaluator = isBrowser ? new JavaScriptEvaluator() : new JavaScriptEvaluator({
+const javaScriptEvaluator = !isNode ? new JavaScriptEvaluator() : new JavaScriptEvaluator({
     maxWorkers: process.env.MAX_WORKERS ? Number.parseInt(process.env.MAX_WORKERS) : os.availableParallelism(), // how many child processes
     waitInterval: process.env.WAIT_INTERVAL ? Number.parseInt(process.env.WAIT_INTERVAL) : 50, // how long to wait before rescheduling work
     maxQueueDepth: process.env.MAX_QUEUE_DEPTH ? Number.parseInt(process.env.MAX_QUEUE_DEPTH) : 1000 // max requests to queue
@@ -122,8 +124,8 @@ async function evaluateJavaScript(clauseLibrary: object, data: TemplateData, fn:
     try {
         const request = { code: codeWithPrelude, argumentNames: functionArgNames, arguments: functionArgValues };
         if (options?.childProcessJavaScriptEvaluation) {
-            if (isBrowser) {
-                throw new Error('Child process evaluation is not supported inside web browser');
+            if (!isNode) {
+                throw new Error('Child process evaluation is only supported in Node.js');
             }
             const evalOptions = options?.timeout ? { timeout: options.timeout } : undefined;
             const r = await javaScriptEvaluator.evalChildProcess(request, evalOptions);

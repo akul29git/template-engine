@@ -5,6 +5,8 @@ import { TemplateCompilationError, TemplateMarkInterpreter } from '../src';
 import { TemplateMarkTransformer } from '@accordproject/markdown-template';
 import { readFileSync, readdirSync } from 'fs';
 import * as path from 'path';
+import * as vm from 'vm';
+import * as ts from 'typescript';
 
 const CLAUSE_LIBRARY = {
     'clauses': [
@@ -559,5 +561,46 @@ concept TemplateData {
         expect(err).toBeInstanceOf(Error);
         expect(err.message).toContain('Invalid TemplateMark');
         expect(err.message).not.toContain('Generated invalid agreement');
+    });
+});
+
+describe('loading TemplateMarkInterpreter in a Web Worker', () => {
+    const workerGlobals = () => ({ self: { constructor: { name: 'DedicatedWorkerGlobalScope' } } });
+
+    function load(globals: Record<string, unknown>) {
+        const context = vm.createContext(globals);
+        const run = (code: string, requireFn: (id: string) => unknown): any => {
+            const module = { exports: {} };
+            vm.runInContext(`(function (exports, require, module) {${code}\n})`, context)(module.exports, requireFn, module);
+            return module.exports;
+        };
+        const environment = run(readFileSync(require.resolve('browser-or-node'), 'utf-8'), require);
+        const source = readFileSync(path.join(__dirname, '../src/TemplateMarkInterpreter.ts'), 'utf-8');
+        const { outputText } = ts.transpileModule(source, {
+            compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true }
+        });
+        const stub = {
+            __esModule: true,
+            JavaScriptEvaluator: class {},
+            default: { availableParallelism: () => 4 }
+        };
+        const load = () => run(outputText, id => id === 'browser-or-node' ? environment : stub);
+        return { environment, load };
+    }
+
+    test('browser-or-node does not report a worker as a browser', () => {
+        const { environment } = load(workerGlobals());
+        expect(environment.isBrowser).toBe(false);
+        expect(environment.isWebWorker).toBe(true);
+    });
+
+    // Control: shows the harness can load the module when process exists
+    test('loads when process is available', () => {
+        expect(load({ process: { env: {} } }).load).not.toThrow();
+    });
+
+    // Fails while the bug is present, passes once it is fixed
+    test('loads in a Web Worker without a process polyfill', () => {
+        expect(load(workerGlobals()).load).not.toThrow();
     });
 });
